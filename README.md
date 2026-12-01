@@ -24,15 +24,15 @@ Pipeline modular de transcrição offline de áudio e vídeo com suporte a múlt
 
 ```text
 Vídeo/Áudio
-      ↓
+     ↓
 AudioSplitter       — segmentação lazy em chunks
-      ↓
+     ↓
 AudioProcessor      — orquestração e timestamps globais
-      ↓
+     ↓
 SpeechEngine        — Vosk / Whisper / Google
-      ↓
+     ↓
 TranscriptionJob    — cache por bloco e persistência
-      ↓
+     ↓
 final.txt
 ```
 
@@ -47,7 +47,7 @@ final.txt
 | Whisper / Faster Whisper Base | 4 GB | 8 GB | Bom equilíbrio |
 | Whisper / Faster Whisper Small | 8 GB | 12 GB | Melhor precisão |
 | Whisper / Faster Whisper Medium | 16 GB | 24 GB | Processamento pesado |
-| Whisper / Faster Whisper Large | 16 GB | 32 GB | Alto consumo de memória |
+| Whisper / Faster Whisper Large | 24 GB | 32 GB | Alto consumo de memória |
 
 ### Observações
 
@@ -60,7 +60,24 @@ final.txt
   - `whisper tiny`
   - `whisper base`
   - `faster-whisper`
-- O projeto utiliza segmentação lazy e cache por blocos para reduzir uso de memória.
+- O projeto utiliza segmentação lazy e cache por blocos para reduzir o uso de memória.
+
+### Gerenciamento de Memória
+
+O pipeline utiliza carregamento lazy para evitar manter todos os segmentos de áudio simultaneamente na memória.
+
+Durante a transcrição:
+
+- Os blocos são carregados individualmente conforme a necessidade.
+- O `TranscriptionRunner` processa os blocos sequencialmente, sem carregar antecipadamente todos os segmentos de áudio.
+- O cache mantém uma quantidade limitada de segmentos.
+- Blocos processados são liberados explicitamente do cache.
+- A transcrição não exige a materialização antecipada de todos os segmentos.
+
+Essa abordagem reduz a retenção desnecessária de áudio em memória, especialmente durante o processamento de arquivos longos.
+
+O consumo final de memória também depende da engine e do modelo utilizados.
+
 ---
 
 ## Instalação
@@ -88,34 +105,42 @@ pip install psutil
 ```
 
 **Engine Vosk:**
+
 ```bash
 pip install vosk
 ```
+
 Modelos disponíveis em: https://alphacephei.com/vosk/models
 
 **Engine Whisper:**
+
 ```bash
 pip install openai-whisper
 ```
+
 Repositório: https://github.com/openai/whisper
 
 **Engine Faster Whisper:**
+
 ```bash
 pip install faster-whisper
 ```
+
 Repositório: https://github.com/SYSTRAN/faster-whisper
 
 **Engine Google (apenas testes):**
+
 ```bash
 pip install SpeechRecognition
 ```
+
 Repositório: https://github.com/Uberi/speech_recognition
 
 ---
 
 ## Estrutura do Projeto
 
-```txt
+```text
 pythonProjectTranscriPy/
 │
 ├── main.py
@@ -193,10 +218,10 @@ Responsável pela segmentação e orquestração do pipeline de áudio.
 | Componente | Arquivo | Responsabilidade |
 |---|---|---|
 | `AudioSplitter` | `audio_splitter.py` | Divide o áudio em chunks com lazy loading |
-| `LazyAudioParts` | `lazy_audio_parts.py` | Gerencia acesso e liberação de chunks em memória |
+| `LazyAudioParts` | `lazy_audio_parts.py` | Gerencia acesso, cache e liberação de chunks em memória |
 | `AudioProcessor` | `audio_processor.py` | Orquestra a transcrição e gera timestamps globais |
 
-Principais características: lazy loading, extração automática de áudio de vídeo, liberação manual de memória (`partes.release(i)`), timestamps no formato `[HH:MM:SS]`.
+Principais características: lazy loading, extração automática de áudio de vídeo, cache limitado por blocos, liberação manual de memória (`partes.release(i)`) e timestamps no formato `[HH:MM:SS]`.
 
 ---
 
@@ -209,7 +234,7 @@ Ponto de entrada do pipeline via terminal.
 | Componente | Arquivo | Responsabilidade |
 |---|---|---|
 | `TranscriptionInput` | `transcription_input.py` | Coleta parâmetros do usuário via menus interativos |
-| `TranscriptionRunner` | `transcription_runner.py` | Orquestra o pipeline completo com base na configuração |
+| `TranscriptionRunner` | `transcription_runner.py` | Orquestra o pipeline completo com base na configuração e processa os blocos sequencialmente |
 
 Execute com:
 
@@ -225,11 +250,11 @@ python main.py
 
 Camada de abstração e implementações concretas das engines de reconhecimento de fala. Todas herdam de `BaseSpeechEngine` e expõem `transcribe(audio_segment, idioma)`.
 
-| Engine | Arquivo                               | Modo | GPU | Confirmação para modelos pesados |
-|---|---------------------------------------|---|---|---|
-| `VoskEngine` | `vosk_engine.py`                      | Offline | ✗ | ✗ |
-| `WhisperEngine` | `whisper_engine.py`                   | Local | ✓ | ✓ |
-| `FasterWhisperEngine` | `faster_whisper_engine.py`            | Local | ✓ | ✓ |
+| Engine | Arquivo | Modo | GPU | Confirmação para modelos pesados |
+|---|---|---|---|---|
+| `VoskEngine` | `vosk_engine.py` | Offline | ✗ | ✗ |
+| `WhisperEngine` | `whisper_engine.py` | Local | ✓ | ✓ |
+| `FasterWhisperEngine` | `faster_whisper_engine.py` | Local | ✓ | ✓ |
 | `SpeechRecognitionGoogleEngine` | `speech_recognition_google_engine.py` | Online | ✗ | ✗ — apenas testes |
 
 O `speech_engine.py` atua como orquestrador, instanciando a engine correta a partir da configuração recebida.
@@ -266,7 +291,7 @@ Gerenciamento de jobs e persistência de cache por bloco.
 
 Estrutura de cache gerada automaticamente em `cache_transcricao/`:
 
-```txt
+```text
 cache_transcricao/
 └── nome_do_audio/
     └── jobs/
@@ -283,6 +308,7 @@ cache_transcricao/
 ### Resolvers
 
 📄 **[`transcriber/speech/resolver/README_vosk.md`](./transcriber/speech/resolver/README_vosk.md)**
+
 📄 **[`transcriber/speech/resolver/README_whisper.md`](./transcriber/speech/resolver/README_whisper.md)**
 
 Camada de validação, segurança e resolução de caminhos de modelos.

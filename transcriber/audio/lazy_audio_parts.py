@@ -1,7 +1,14 @@
+import threading
+from collections import OrderedDict
+
+
 class LazyAudioParts:
-    def __init__(self, splitter):
+
+    def __init__(self, splitter, max_cache=2):
         self.splitter = splitter
-        self.cache = {}
+        self.max_cache = max(0, int(max_cache))
+        self.cache = OrderedDict()
+        self._lock = threading.RLock()
 
     def __len__(self):
         return len(self.splitter._chunks)
@@ -12,21 +19,34 @@ class LazyAudioParts:
             return [self[j] for j in range(*i.indices(len(self)))]
 
         if i < 0 or i >= len(self):
-            raise IndexError("Índice fora do range")
+            raise IndexError("Index out of range")
 
-        if i not in self.cache:
-            p = self.splitter._chunks[i]
+        with self._lock:
+            if i in self.cache:
+                self.cache.move_to_end(i)
+                return self.cache[i]
 
-            self.cache[i] = self.splitter._cut_segment(
-                p["start"],
-                p["end"]
-            )
+        part = self.splitter._chunks[i]
+        audio = self.splitter._cut_segment(part["start"], part["end"])
 
-        return self.cache[i]
+        if self.max_cache:
+            with self._lock:
+                self.cache[i] = audio
+                self.cache.move_to_end(i)
+
+                while len(self.cache) > self.max_cache:
+                    self.cache.popitem(last=False)
+
+        return audio
+
+    def __iter__(self):
+        for i in range(len(self)):
+            yield self[i]
 
     def release(self, i):
-        if i in self.cache:
-            del self.cache[i]
+        with self._lock:
+            self.cache.pop(i, None)
 
     def clear(self):
-        self.cache.clear()
+        with self._lock:
+            self.cache.clear()

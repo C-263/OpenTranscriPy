@@ -115,12 +115,13 @@ Orquestrador central do pipeline. Recebe o dicionário de configuração produzi
 
 **Fluxo do método `run()`**
 
-1. Inicializa a engine de fala com as configurações fornecidas
-2. Segmenta o áudio via `AudioSplitter`
-3. Define o diretório de cache e o identificador do job
-4. Carrega blocos já processados (se existirem)
-5. Processa apenas os blocos ausentes do cache
-6. Persiste os resultados (texto simples ou JSON)
+1. Inicializa ou seleciona o job de transcrição.
+2. Cria o `AudioSplitter` e obtém os segmentos por meio do acesso lazy, sem carregar antecipadamente todos os áudios.
+3. Inicializa a engine de fala com as configurações fornecidas.
+4. Percorre os blocos em sequência e verifica quais já existem no cache.
+5. Para cada bloco ausente, carrega somente o segmento necessário e envia o áudio para a engine.
+6. Após o processamento, libera a referência local e remove o segmento do cache lazy.
+7. Persiste o resultado do bloco e atualiza o arquivo final.
 
 **Exemplo de configuração**
 
@@ -148,6 +149,24 @@ resultado = runner.run()
 **Cache**
 
 Os resultados são salvos em `cache_transcricao/`, organizados por job e bloco. A serialização e desserialização de tipos (string ou JSON) é tratada internamente pelos métodos `_serializar` e `_deserializar`.
+
+### Processamento sequencial e gerenciamento de memória
+
+O `TranscriptionRunner` utiliza o acesso lazy disponibilizado pelo `AudioSplitter` para evitar a materialização antecipada de todos os segmentos de áudio.
+
+Durante o processamento:
+
+- Os metadados dos blocos são preparados sem carregar todos os respectivos áudios.
+- Os blocos são solicitados individualmente conforme a ordem de processamento.
+- Blocos já presentes no cache de transcrição são ignorados, sem necessidade de decodificar novamente o áudio correspondente.
+- Depois de transcrever um bloco, o runner libera a referência local ao áudio e chama `release(i)` para removê-lo do cache lazy.
+- O resultado textual de cada bloco é persistido para permitir a retomada do job.
+
+Esse fluxo evita manter referências a todos os segmentos de áudio durante uma transcrição longa. A memória total utilizada ainda depende da engine, do modelo selecionado e de suas próprias alocações.
+
+**Validação**
+
+O processamento sequencial foi testado com um vídeo de aproximadamente 42 minutos e 49 segundos, dividido em 86 blocos de 30 segundos, utilizando Faster Whisper Small em CPU. Os 86 blocos foram concluídos e o processo terminou com código de saída `0`.
 
 **Dependências internas**
 
@@ -314,6 +333,7 @@ Cada execução é identificada pelo padrão `<engine>_<modelo>` (ex: `whisper_s
 ## Recomendações de performance
 
 - Use blocos de **30s a 60s** por chunk para melhor equilíbrio entre precisão e uso de memória.
+- O `TranscriptionRunner` processa os blocos sequencialmente; evite transformar a coleção lazy em uma lista contendo todos os objetos de áudio, pois isso mantém os segmentos carregados e anula o benefício do lazy loading.
 - **Vosk** é recomendado para execução leve e offline.
 - **Whisper small** oferece boa precisão com uso moderado de recursos.
 - **Faster Whisper** é significativamente mais rápido que o Whisper padrão para o mesmo modelo; prefira-o quando o tempo de processamento for crítico.
